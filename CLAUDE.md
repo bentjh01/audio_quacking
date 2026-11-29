@@ -8,15 +8,16 @@ effect on it. This project tries to keep other audio (music, DAW, videos) at ful
 
 **Machine:** 14" MacBook Pro, M4 Pro, macOS 26.6.2. Main case: FaceTime. Discord and Zoom are secondary.
 
-## Current state (2026-11-29)
-**A working method exists (Approach C), proven in one run. No app yet.** `FINDINGS.md` has the full record:
+## Current state (2026-11-30)
+**A working method exists (Approach C), confirmed in several calls. No app yet. Known limitation: only the music's
+LEFT channel is heard (mono, "thin bass"), and there is no fix with one BlackHole device.** `FINDINGS.md` has the full record:
 results, exact reproduction steps, open items and implementation lessons. Read it before changing anything.
 
 Working setup:
 ```
-music app ──► system output = BlackHole 2ch ──► our VoiceProcessingIO unit ──► External Headphones
-              (captures BlackHole as its "mic",      (bypassed, ducking .min)
-FaceTime  ──────────────────────────────────────────────────────────────────► External Headphones
+music app ──► system output = BlackHole 2ch ──► our VP unit's capture ──► ring ──► plain AUHAL output ──► External Headphones
+              (VP unit: bypassed, AGC off, advanced ducking .min; it plays silence; same process as the AUHAL)
+FaceTime  ──────────────────────────────────────────────────────────────────────────────────────────► External Headphones
               (FaceTime: Video → Output → External Headphones; mic = MacBook Pro Microphone)
 ```
 Run it with **`./quack`** (or `./quack "MacBook Pro Speakers"`). The launcher compiles `duck-test.swift` into
@@ -27,10 +28,9 @@ while the system output is still your real device: that's the device it bridges 
 non-VP bridge for comparison. The manual equivalent is `swift duck-test.swift BlackHole "External Headphones" --vp`.
 
 **Next steps, in order** (details in FINDINGS "Open items"):
-1. Repeat the working run.
-2. Confirm the other person's voice isn't lowered.
-3. Test on the speakers (echo).
-4. Fix the bass loss.
+1. Confirm the other person's voice isn't lowered (advanced ducking is new, run 17).
+2. Test on the speakers (echo).
+3. Decide on the left-channel limitation: accept mono, try two-device stereo, or try Approach B (FINDINGS run 16).
 
 Only then design the app. Approach B (process taps) is untested and could remove the manual routing.
 
@@ -38,7 +38,7 @@ Only then design the app. Approach B (process taps) is untested and could remove
 | File | Purpose |
 |---|---|
 | `quack` | One-command launcher: builds `.build/duck-test` if needed and runs it with `--vp --auto`. |
-| `duck-test.swift` | Experiment bridge. Plain mode: HAL IOProc on the input → ring buffer → AVAudioEngine → output. `--vp` mode: one raw VoiceProcessingIO unit captures the input and plays it. Prints the captured level once per second, logs device events (`>>`), and rebuilds itself when macOS moves or stops it. Run with `swift`, in a separate Terminal window. |
+| `duck-test.swift` | Experiment bridge. Plain mode: HAL IOProc on the input → ring buffer → AVAudioEngine → output. `--vp` mode: a raw VoiceProcessingIO unit captures the input (left channel only) and plays silence; a plain AUHAL unit in the same process plays the music. Prints the captured level once per second, logs device events (`>>`), and rebuilds itself when macOS moves or stops it. Run with `swift`, in a separate Terminal window. |
 | `tools/audio-state.swift` | Snapshot of devices: defaults, IDs, sample rates, channels, volumes. |
 | `tools/tone.swift` | Sine tone into an output device (default −26 dBFS). Used to test the signal path without the user. |
 | `tools/meter.swift` | Read-only peak meter on an input device. Meter a loopback device to see what is played into it. |
@@ -57,11 +57,17 @@ Details and evidence are in `FINDINGS.md`.
 - **On this machine, the ducking applies to clients playing to the output device FaceTime plays to.** Users have
   reported that it hits all devices, but apps on other devices kept their full level (runs 4 and 5).
 - When the music shares FaceTime's output device, it is ducked by about 65–70 dB (effectively muted).
-- **A voice-processing client is not ducked by FaceTime's voice processing** (run 6). This is what Approach C relies on.
+- **A voice-processing process is not ducked by FaceTime's voice processing**, including a plain output unit inside
+  it (runs 6, 11). This is what Approach C relies on.
+- **Reading BlackHole outside the VP unit gets ducked** during a call (run 15), so the music must come in through
+  the VP unit's capture. **That capture keeps only channel 0 (left), 8 dB down.** `ChannelMap` is not supported by
+  VoiceProcessingIO (runs 10, 16). VP playback, for comparison, mixes L+R to mono.
+- Merely creating a VoiceProcessingIO instance silences all other inputs in that process (run 10).
 - When FaceTime plays to BlackHole, FaceTime's own audio is suppressed there (runs 3 and 5). Cause unknown.
 - FaceTime has no setting for this. Its ducking can't be configured from outside the app.
 - `AVAudioVoiceProcessingOtherAudioDuckingConfiguration` / `kAUVoiceIOProperty_OtherAudioDuckingConfiguration`
-  controls the ducking caused by *our own* voice processing. We set it to `.min`.
+  controls the ducking caused by *our own* voice processing. We set advanced ducking + `.min`; without advanced
+  ducking our unit lowers our own playback on the same device by 8 dB (run 17).
 
 **Core Audio gotchas found (all detailed in FINDINGS "Implementation lessons"):**
 - AVAudioEngine's I/O units silently move to the default devices when another app starts voice processing.
@@ -96,11 +102,12 @@ Use `CATapDescription` + `AudioHardwareCreateProcessTap` to capture chosen apps'
 switching the system output to BlackHole. The playback would still have to go through a VP unit as in C, because
 non-VP playback to FaceTime's device is ducked (run 4). Also test whether a tap captures audio before ducking.
 
-**C. Bridge through our own voice-processing unit**: ✅ works (run 6, one run)
-System output → BlackHole. A raw VoiceProcessingIO unit captures BlackHole (as its "mic", element 1) and plays to
-the real device (element 0), with bypass on, AGC off, `MuteOutput` = 0 and other-audio ducking `.min`.
-FaceTime's output is set by hand to the real device. Open issues: less bass, untested on speakers (echo
-cancellation), unconfirmed effect on the other person's voice level, and FaceTime's output must be set manually.
+**C. Bridge through our own voice-processing unit**: ✅ works (runs 6, 11, 15)
+System output → BlackHole. A raw VoiceProcessingIO unit captures BlackHole (as its "mic", element 1), with bypass on,
+AGC off, `MuteOutput` = 0 and advanced other-audio ducking `.min`, and plays silence to the real device. A plain
+AUHAL unit in the same process plays the captured audio to the real device. FaceTime's output is set by hand to the
+real device. Open issues: left channel only (mono), untested on speakers (echo cancellation), unconfirmed effect on
+the other person's voice level, and FaceTime's output must be set manually.
 
 ## Technical constraints
 - Swift, SwiftUI menu-bar app (`MenuBarExtra`), macOS 14+ deployment target.

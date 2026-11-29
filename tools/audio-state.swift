@@ -51,13 +51,13 @@ func rate(_ id: AudioDeviceID) -> Double {
     return r
 }
 
-func outputVolume(_ id: AudioDeviceID) -> String {
-    var v = addr(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput)
+func volume(_ id: AudioDeviceID, _ scope: AudioObjectPropertyScope) -> String {
+    var v = addr(kAudioDevicePropertyVolumeScalar, scope)
     guard AudioObjectHasProperty(id, &v) else { return "-" }
     var vol: Float32 = 0
     var size = UInt32(MemoryLayout<Float32>.size)
     AudioObjectGetPropertyData(id, &v, 0, nil, &size, &vol)
-    var m = addr(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
+    var m = addr(kAudioDevicePropertyMute, scope)
     var mute: UInt32 = 0
     size = 4
     if AudioObjectHasProperty(id, &m) { AudioObjectGetPropertyData(id, &m, 0, nil, &size, &mute) }
@@ -71,11 +71,12 @@ var size: UInt32 = 0
 AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size)
 var ids = [AudioDeviceID](repeating: 0, count: Int(size) / 4)
 AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &ids)
-print("\n  id  name                              rate     in  out  out-volume")
+print("\n  id  name                              rate     in  out  in-volume    out-volume")
 for id in ids {
     let padded = name(id).padding(toLength: 32, withPad: " ", startingAt: 0)
     print(String(format: "%4d  ", id) + padded
           + String(format: " %6.0f  %3d  %3d  ", rate(id), channels(id, kAudioObjectPropertyScopeInput),
                    channels(id, kAudioObjectPropertyScopeOutput))
-          + outputVolume(id))
+          + volume(id, kAudioObjectPropertyScopeInput).padding(toLength: 12, withPad: " ", startingAt: 0)
+          + " " + volume(id, kAudioObjectPropertyScopeOutput))
 }

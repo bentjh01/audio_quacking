@@ -5,8 +5,10 @@
 // captured input once per second, plus ">>" lines for device events. Two modes:
 //   plain : HAL IOProc on the input → ring buffer → AVAudioEngine → output device.
 //           Its playback IS ducked by FaceTime when it shares FaceTime's output device (FINDINGS run 4).
-//   --vp  : one raw VoiceProcessingIO unit captures the input (as its "mic") and plays it, with bypass on,
-//           AGC off and other-audio ducking .min. NOT ducked by FaceTime (FINDINGS run 6, Approach C).
+//   --vp  : a raw VoiceProcessingIO unit captures the input (as its "mic"), with bypass on, AGC off and
+//           other-audio ducking advanced + .min, and plays silence. A plain AUHAL output unit in the same process plays the
+//           music. NOT ducked by FaceTime: a VP process is exempt (FINDINGS runs 6, 11, 15, Approach C).
+//           Limitation: VP capture keeps only BlackHole's LEFT channel, 8 dB down (runs 10, 16).
 //
 // Working setup: system output = BlackHole 2ch, FaceTime Video → Output = the real device, then
 //   swift duck-test.swift BlackHole "External Headphones" --vp
@@ -16,7 +18,7 @@
 //   swift duck-test.swift                      # BlackHole → default/built-in output
 //   swift duck-test.swift <input> <output>     # names matched by substring, case-insensitive
 //   swift duck-test.swift --list               # list devices and exit
-//   add --vp for voice-processing playback (Approach C)
+//   add --vp for the voice-processing bridge (Approach C)
 //
 // Note: CLAUDE.md asks for Core Audio helpers to live in AudioDevices.swift. This
 // throwaway script is a single file so it runs with plain `swift`; the helpers move
@@ -392,8 +394,9 @@ func defaultInputDeviceID() -> AudioDeviceID? {
     return id
 }
 
-/// Approach C playback: Apple's VoiceProcessingIO unit used as a plain output, with processing bypassed.
-/// The hope is that macOS doesn't duck one voice-processing client because of another (FaceTime).
+/// Approach C: Apple's VoiceProcessingIO unit, processing bypassed. macOS doesn't duck a voice-processing client
+/// (or any output of its process) because of another one (FaceTime). It captures BlackHole and plays silence; the
+/// music is played by AUHALOutput, because VP playback mixes stereo to mono and costs more level (FINDINGS run 10).
 /// AVAudioEngine's voice-processing mode fails to initialize here (-10875), so this uses the unit directly.
 /// Its playback side (input scope, element 0) and mic side (output scope, element 1) must share a
 /// sample rate, or initialization fails.
@@ -481,13 +484,19 @@ final class VPOutput {
         try set("AGC off", kAUVoiceIOProperty_VoiceProcessingEnableAGC, kAudioUnitScope_Global, 0, UInt32(0))
         try set("capture unmuted", kAUVoiceIOProperty_MuteOutput, kAudioUnitScope_Global, 0, UInt32(0))
         try set("ducking", kAUVoiceIOProperty_OtherAudioDuckingConfiguration, kAudioUnitScope_Global, 0,
-                AUVoiceIOOtherAudioDuckingConfiguration(mEnableAdvancedDucking: false, mDuckingLevel: .min))
-        try set("render callback", kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0,
-                AURenderCallbackStruct(inputProc: { refCon, _, _, _, frames, ioData in
+                // Advanced ducking: without it, our unit lowers all other audio on the output device by a constant
+                // 8 dB, including our own AUHAL playback (FINDINGS run 17).
+                AUVoiceIOOtherAudioDuckingConfiguration(mEnableAdvancedDucking: true, mDuckingLevel: .min))
+        // The music is played by AUHALOutput; this unit's playback side only plays silence.
+        try set("render callback (silent)", kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0,
+                AURenderCallbackStruct(inputProc: { _, flags, _, _, _, ioData in
                     guard let ioData else { return noErr }
-                    Unmanaged<Ring>.fromOpaque(refCon).takeUnretainedValue().read(into: ioData, frames: Int(frames))
+                    for b in UnsafeMutableAudioBufferListPointer(ioData) {
+                        if let d = b.mData { memset(d, 0, Int(b.mDataByteSize)) }
+                    }
+                    flags.pointee.insert(.unitRenderAction_OutputIsSilence)
                     return noErr
-                }, inputProcRefCon: Unmanaged.passUnretained(ring).toOpaque()))   // Bridge keeps the ring alive
+                }, inputProcRefCon: nil))
 
         let cap = VPCapture(ring: ring, channels: capChannels)
         cap.unit = u
@@ -504,6 +513,83 @@ final class VPOutput {
             AudioUnitUninitialize(u)
             AudioComponentInstanceDispose(u)
             throw BridgeError(description: "VP: initialize/start failed (OSStatus \(s))")
+        }
+    }
+
+    var isRunning: Bool {
+        guard !disposed else { return false }
+        var running: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        AudioUnitGetProperty(unit, kAudioOutputUnitProperty_IsRunning, kAudioUnitScope_Global, 0, &running, &size)
+        return running != 0
+    }
+
+    var deviceID: AudioDeviceID? {
+        guard !disposed else { return nil }
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioUnitGetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                   &id, &size) == noErr else { return nil }
+        return id
+    }
+
+    func stop() {
+        guard !disposed else { return }
+        disposed = true
+        AudioOutputUnitStop(unit)
+        AudioUnitUninitialize(unit)
+        AudioComponentInstanceDispose(unit)
+    }
+}
+
+/// --vp playback: a plain AUHAL output unit pinned to the device. It converts the bridge's sample rate to
+/// the device's (the VP unit switches the headphones to 48 kHz while it runs).
+final class AUHALOutput {
+    private let unit: AudioUnit
+    private var disposed = false
+
+    init(output: AudioDeviceID, sampleRate: Double, channels: Int, ring: Ring) throws {
+        var desc = AudioComponentDescription(componentType: kAudioUnitType_Output,
+                                             componentSubType: kAudioUnitSubType_HALOutput,
+                                             componentManufacturer: kAudioUnitManufacturer_Apple,
+                                             componentFlags: 0, componentFlagsMask: 0)
+        guard let comp = AudioComponentFindNext(nil, &desc) else { throw BridgeError(description: "AUHAL not found") }
+        var created: AudioUnit?
+        let newErr = AudioComponentInstanceNew(comp, &created)
+        guard newErr == noErr, let u = created else {
+            throw BridgeError(description: "AUHAL: could not create unit (OSStatus \(newErr))")
+        }
+        unit = u
+        func set<T>(_ what: String, _ prop: AudioUnitPropertyID, _ scope: AudioUnitScope, _ element: UInt32,
+                    _ value: T) throws {
+            var v = value
+            let s = AudioUnitSetProperty(u, prop, scope, element, &v, UInt32(MemoryLayout<T>.size))
+            if s != noErr {
+                AudioComponentInstanceDispose(u)
+                throw BridgeError(description: "AUHAL: setting \(what) failed (OSStatus \(s))")
+            }
+        }
+        try set("disable input", kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, UInt32(0))
+        try set("enable output", kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, UInt32(1))
+        try set("output device", kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, output)
+        try set("format", kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0,
+                AudioStreamBasicDescription(mSampleRate: sampleRate, mFormatID: kAudioFormatLinearPCM,
+                                            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked
+                                                | kAudioFormatFlagIsNonInterleaved,
+                                            mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+                                            mChannelsPerFrame: UInt32(channels), mBitsPerChannel: 32, mReserved: 0))
+        try set("render callback", kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0,
+                AURenderCallbackStruct(inputProc: { refCon, _, _, _, frames, ioData in
+                    guard let ioData else { return noErr }
+                    Unmanaged<Ring>.fromOpaque(refCon).takeUnretainedValue().read(into: ioData, frames: Int(frames))
+                    return noErr
+                }, inputProcRefCon: Unmanaged.passUnretained(ring).toOpaque()))   // Bridge keeps the ring alive
+        var s = AudioUnitInitialize(u)
+        if s == noErr { s = AudioOutputUnitStart(u) }
+        if s != noErr {
+            AudioUnitUninitialize(u)
+            AudioComponentInstanceDispose(u)
+            throw BridgeError(description: "AUHAL: initialize/start failed (OSStatus \(s))")
         }
     }
 
@@ -574,7 +660,7 @@ final class HALInput {
     }
 }
 
-/// Input: device IOProc → ring.  Output: ring → AVAudioEngine source node → device, or ring → VP unit.
+/// Plain: device IOProc → ring → AVAudioEngine source node → device.  --vp: VP unit capture → ring → AUHAL → device.
 /// Built as a unit so it can be torn down and rebuilt when macOS reconfigures the devices.
 final class Bridge {
     let input: HALInput?   // nil in --vp mode, where the VP unit captures BlackHole itself
@@ -584,14 +670,18 @@ final class Bridge {
     let inChannels: Int
     let outRate: Double
     let outChannels: AVAudioChannelCount
-    let vpOut: VPOutput?   // set in --vp mode; outEngine is then unused
+    let vpOut: VPOutput?   // set in --vp mode: captures the input; outEngine is then unused
+    let auhalOut: AUHALOutput?   // set in --vp mode: plays the music
     let builtAt = Date()
     /// Whether the output reported the requested device at build time. Only then does the
     /// "engines moved" check apply to the output (a VP unit might report an aggregate instead).
     private(set) var outPinned = true
 
-    var outRunning: Bool { vpOut?.isRunning ?? outEngine.isRunning }
-    var outDeviceID: AudioDeviceID? { vpOut != nil ? vpOut?.deviceID : currentDeviceID(of: outEngine.outputNode) }
+    var outRunning: Bool {
+        guard let vpOut, let auhalOut else { return outEngine.isRunning }
+        return vpOut.isRunning && auhalOut.isRunning
+    }
+    var outDeviceID: AudioDeviceID? { auhalOut != nil ? auhalOut?.deviceID : currentDeviceID(of: outEngine.outputNode) }
     var outDeviceDescription: String { outDeviceID.map { "\(deviceName($0)) [\($0)]" } ?? "?" }
 
     init(input: Device, output: Device, vp: Bool) throws {
@@ -610,12 +700,17 @@ final class Bridge {
 
         do {
             if vp {
-                vpOut = try VPOutput(output: output.id, captureFrom: inputDevice.id, sampleRate: sampleRate,
+                let v = try VPOutput(output: output.id, captureFrom: inputDevice.id, sampleRate: sampleRate,
                                      channels: channels, ring: ring)
+                vpOut = v
+                do {
+                    auhalOut = try AUHALOutput(output: output.id, sampleRate: sampleRate, channels: channels, ring: ring)
+                } catch { v.stop(); throw error }
                 outRate = sampleRate
                 outChannels = AVAudioChannelCount(channels)
             } else {
                 vpOut = nil
+                auhalOut = nil
                 let err = setDevice(of: outEngine.outputNode, to: output.id)
                 guard err == noErr else { throw BridgeError(description: "could not set output device (OSStatus \(err))") }
                 let source = AVAudioSourceNode(format: bridgeFormat) { _, _, frameCount, abl in
@@ -647,6 +742,7 @@ final class Bridge {
 
     func stop() {
         input?.stop()
+        auhalOut?.stop()
         if let vpOut { vpOut.stop() } else { outEngine.stop() }
     }
 }
@@ -662,7 +758,7 @@ print("""
 Duck test running
   input : \(inDev.name)  (\(Int(bridge.sampleRate)) Hz, \(bridge.inChannels) ch)
   output: \(outDev.name)  (\(Int(bridge.outRate)) Hz, \(bridge.outChannels) ch), actually on \(bridge.outDeviceDescription)
-  mode  : \(useVP ? "VOICE PROCESSING (Approach C): VoiceProcessingIO captures \(inDev.name) (\(bridge.vpOut?.captureChannels ?? 0) ch) and plays, bypassed, AGC off, ducking min" : "plain playback")
+  mode  : \(useVP ? "VOICE PROCESSING (Approach C): VoiceProcessingIO captures \(inDev.name) (left channel only), bypassed, AGC off, ducking advanced/min; a plain AUHAL unit plays it" : "plain playback")
 
 \(auto ? "Play music, then start a FaceTime call." : "Set the system output to \"\(inDev.name)\", play music, then start a FaceTime call.")
 In FaceTime, set Video → Output → \(outDev.name) (once; FaceTime remembers it).

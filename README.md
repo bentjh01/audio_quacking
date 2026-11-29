@@ -5,9 +5,9 @@ Keep your music at full volume during FaceTime calls on macOS.
 During a FaceTime call, macOS turns down every other app ("audio ducking"). There's no setting to turn this off.
 audio_quacking routes your music through an audio path that FaceTime's ducking doesn't touch.
 
-> **Status: experimental.** It works on one machine (MacBook Pro M4 Pro, macOS 26.6.2) and has been tested in one
-> call, with headphones. Known side effect: the music has noticeably less bass. There is no app yet, just a
-> command-line bridge.
+> **Status: experimental.** It works on one machine (MacBook Pro M4 Pro, macOS 26.6.2) and has been tested in a few
+> calls, with headphones. Known limitation: you hear only the music's left channel, in mono, so it sounds thinner.
+> There is no app yet, just a command-line bridge.
 
 ## How it works
 FaceTime uses Apple's voice-processing audio unit, and that unit ducks other apps playing to the same output device.
@@ -19,8 +19,9 @@ FaceTime  ───────────────────────�
 ```
 
 1. Your apps play into [BlackHole](https://github.com/ExistentialAudio/BlackHole), a free virtual audio device.
-2. audio_quacking reads BlackHole through its own voice-processing unit, with the processing bypassed, and plays it
-   to your headphones.
+2. audio_quacking reads BlackHole through its own voice-processing unit, with the processing bypassed. Because the
+   process runs voice processing, FaceTime doesn't duck it, so it plays the music to your headphones through an
+   ordinary output.
 3. FaceTime plays straight to your headphones. Its ducking hits ordinary apps on that device, but not audio_quacking.
 
 The simpler ideas fail: a plain bridge from BlackHole to the speakers, or routing FaceTime through BlackHole.
@@ -62,9 +63,11 @@ While it runs, `./quack`:
 Your original output is restored on Ctrl+C, when the window is closed, or on the next launch after a crash.
 
 ## Known limitations
-- **Less bass.** The music sounds thinner through the voice-processing path. It is also about 11 dB quieter in
-  the bridge, which may be most of the cause. Being investigated.
-- **Tested once, on headphones only.** On speakers, FaceTime's echo cancellation and the other person hearing your
+- **Left channel only (thinner sound).** Apple's voice-processing unit captures only the first channel of BlackHole,
+  so you hear the left channel in both ears; anything panned right is lost. Reading BlackHole any other way gets
+  ducked during calls, and the unit doesn't support choosing a channel, so there is no fix with one BlackHole
+  device ([FINDINGS.md](FINDINGS.md), runs 10–16). The music is also about 8 dB quieter in the bridge.
+- **Tested in a few calls, on headphones only.** On speakers, FaceTime's echo cancellation and the other person hearing your
   music haven't been checked.
 - **FaceTime's output has to be set by hand** (step 1).
 - **Volume keys:** while audio_quacking runs, the system volume controls BlackHole, not your headphones. Set your

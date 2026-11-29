@@ -1,6 +1,6 @@
 # Findings
 
-All experiments: 2026-11-29, macOS 26.6.2 (25G83), 14" MacBook Pro M4 Pro, BlackHole 2ch, wired
+All experiments: 2026-11-29 and 2026-11-30, macOS 26.6.2 (25G83), 14" MacBook Pro M4 Pro, BlackHole 2ch, wired
 "External Headphones" (3.5 mm). Calls were real FaceTime calls with another person.
 
 ## Summary
@@ -9,13 +9,16 @@ All experiments: 2026-11-29, macOS 26.6.2 (25G83), 14" MacBook Pro M4 Pro, Black
 | A: system output → BlackHole → plain bridge → headphones | ❌ music muted (about −70 dB) inside BlackHole during a call | run 3 |
 | A′: only FaceTime → BlackHole → bridge, music → headphones directly | ❌ music fine, but FaceTime's own audio inaudible in BlackHole | run 5 |
 | A-variant: FaceTime → headphones, music → BlackHole → plain bridge | ❌ BlackHole fine, but the bridge's playback is ducked | run 4 |
-| **C: FaceTime → headphones, music → BlackHole → our voice-processing unit → headphones** | ✅ **music at normal volume during the call** (side effect: less bass) | run 6 |
+| **C: FaceTime → headphones, music → BlackHole → our voice-processing unit's capture → plain output in the same process → headphones** | ✅ **music at normal volume during the call.** Limitation: only the music's LEFT channel is heard (that's the "thin bass") | runs 6, 10, 11, 15–17 |
 | B: process taps | not tested | n/a |
 
 **Working model of FaceTime's ducking on this machine:**
 - It applies to **clients playing to the output device FaceTime plays to**, not to every device. Users have
   reported that it hits all devices, but here apps on other devices kept their full level (runs 4 and 5).
-- **Voice-processing clients are exempt** (run 6).
+- **Voice-processing processes are exempt**, including a plain output unit inside such a process (runs 6, 11).
+- **Reading BlackHole outside a VP unit gets ducked** during a call when our VP unit also captures BlackHole
+  (the helper process in run 15 read about 30 dB lower). So the music must be read by the VP unit's capture.
+- **VP capture keeps only channel 0 (left)**, 8 dB down, and the channel map can't change that (runs 10, 16).
 - If FaceTime plays to BlackHole, FaceTime's own audio is suppressed there (runs 3 and 5). Cause unknown.
 
 ## How to reproduce the working setup (Approach C)
@@ -31,7 +34,7 @@ Manual steps:
    ```
    swift duck-test.swift BlackHole "External Headphones" --vp
    ```
-   Expected header: `mode  : VOICE PROCESSING (Approach C): VoiceProcessingIO captures BlackHole 2ch (2 ch) ...`
+   Expected header: `mode  : VOICE PROCESSING (Approach C): VoiceProcessingIO captures BlackHole 2ch (left channel only) ...`
    and the music audible in the headphones.
 6. Start a FaceTime call. In FaceTime's menu bar: **Video → Output → External Headphones**. Microphone stays the system
    input.
@@ -63,8 +66,8 @@ time      peak dBFS  rms dBFS  buffer  underruns/overruns/drift
 22:45:58     -17.5     -30.1    1536  0/0/0  ███████████████████
 22:46:15  >> input engine configuration change (...); rebuilding
 ```
-- The levels are the **captured input** (BlackHole), before playback. Through `--vp` capture they read lower than in
-  plain mode (see run 6), so compare `--vp` only with `--vp`.
+- The levels are the **captured input** (BlackHole), before playback. Through `--vp` capture they read 8 dB lower
+  than in plain mode (run 10), so compare `--vp` only with `--vp`.
 - **Typical music level is about −20 dBFS peak / −30 rms. −180 means digital silence.**
 - `>>` lines: default device changes, sample-rate and volume changes, device-list changes, engine
   reconfiguration and rebuilds.
@@ -149,14 +152,128 @@ output: External Headphones, BlackHole volume set to 50% beforehand to check the
   plus a small low-frequency roll-off.
 
 ## Open items
-1. **Repeat run 6** to confirm it's reproducible.
-2. **Other person's voice level:** confirm the call audio isn't lowered by our VP unit's own ducking (set to `.min`).
+1. ~~Repeat run 6~~ Done: the VP exemption held again in runs 11 and 15 (with the current `--split` layout).
+2. **Other person's voice level:** confirm the call audio isn't lowered by our VP unit's own ducking (now advanced
+   ducking + `.min`, run 17).
 3. **Speakers:** run 6 used headphones only. On MacBook speakers, check for echo (the other person hearing the
    music) and whether FaceTime's echo cancellation still works. Use the same setup with `"MacBook Pro Speakers"`.
-4. **Bass / level:** measured in run 7. The VP path is about 10–12 dB quieter, with about 1.7 dB of extra cut at
+4. **Bass / level: cause found (runs 8–16): VP capture keeps only the left channel.** No fix with one BlackHole
+   device; see the conclusions below. History: measured in run 7. The VP path is about 10–12 dB quieter, with about 1.7 dB of extra cut at
    60 Hz. Next: add make-up gain in `--vp` mode (watch for clipping: music near 0 dBFS would clip after +10 dB, so use
    a limiter, or gain only up to the measured loss). Check lower frequencies (30–40 Hz). Look for VP properties that
    change the output EQ.
+   **Lead (user's hypothesis, 2026-11-29, untested):** BlackHole has a separate **input** volume, and it scales what
+   is read from BlackHole as an input device (the user heard the level follow it with BlackHole as the system
+   input). quack only set the *output* volume. It was found at 45% (−34.9 dB), and earlier `tools/audio-state.swift`
+   didn't show it. The flat about 8 dB VP *capture* loss in run 7 would fit if the VP unit applies the input
+   volume, or lowers it, while the plain HAL IOProc doesn't. (That `--auto` change was later removed, because the input
+   and output volumes turned out to be one control.) To test: compare the level and the bass with the input volume at 100% against the
+   old numbers.
+   **Correction (2026-11-30):** BlackHole's input and output volumes are one linked control (always equal), so
+   the "input volume" lead reduces to the known output-volume issue. The user reports the bass is still thin at a
+   normal level, so the cause is not level.
+   **Next experiment (run 8, `./quack --split`):** the VP unit still captures BlackHole but plays silence, and a plain
+   AUHAL output unit in the same process plays the music. Questions: (a) is the bass back? If so, the VP *playback*
+   path is the cause. (b) During a call, is the plain output in a VP process ducked? (Run 4's plain bridge was in a
+   process without VP.)
+   **Run 8 result (user, by ear):** `--split` (VP unit on the headphones, silent) was **still thin**, so the VP
+   playback path is not the cause. Capture is 2 ch (not a mono fold-down). Remaining suspects: (1) the headphones
+   device itself enters voice-processing mode while any VP unit is attached to it (it already drops to 48 kHz), so
+   every client on it gets the voice EQ. (2) The VP capture of BlackHole cuts the bass.
+   **Run 9 (next):** `./quack --split --vp-out "MacBook Pro Speakers"` attaches the silent VP unit to the speakers,
+   so the headphones never enter VP mode. Bass back means (1). Still thin means (2), or that the VP mode is
+   system-wide. Also check whether the music stays unducked during a call in this layout. Control:
+   `./quack --plain` without a call should sound full.
+   **Run 9 result (user, by ear):** `--plain` sounds full; `--split --vp-out "MacBook Pro Speakers"` is still thin.
+   So the headphones' device mode is not the cause.
+   **Run 10 (automated, loopback devices, no call, BlackHole set to 100% for the test and then put back):**
+   **voice processing passes only the LEFT channel.**
+   - Sweep 20 Hz–10 kHz through `--split`: flat, −8 dB at every frequency. Plain: flat, 0 dB. No EQ cut.
+   - L=40 Hz, R=1 kHz from −40 to −1 dBFS: the loss is a constant 8 dB, so there's no compressor or limiter.
+   - L/R: plain keeps the channels separate (a left-only tone reads −200 dB on R). VP capture gives
+     **L = R (correlation 1.000)**: a left-only tone comes out on both channels at −8 dB, a **right-only tone gives
+     silence**, and a tone on both channels also comes out at −8 dB (a sum would be 6 dB louder). So it's channel 0,
+     copied to both sides, not a mono mix. **VP playback is different: a mono MIX** (re-verified 2026-11-30, see
+     below).
+   - **Just creating a VoiceProcessingIO instance** (`AudioComponentInstanceNew`, never initialized or started)
+     makes every other input in the process read silence (−180 vs −26 dBFS without it). A VP unit with capture
+     disabled (`EnableIO` input = 0) fails to initialize (−10875).
+   **Conclusion (pending the user's A/B):** "thin" = only the music's left channel is heard (anything panned right
+   is lost), plus the 8 dB level drop. It wasn't fixed by the settings tried (bypass, AGC, stereo formats).
+   `kAudioOutputUnitProperty_ChannelMap` is untried. A partial fix to try: macOS Accessibility → Audio → "Play
+   stereo audio as mono" would put an L+R mix into BlackHole's left channel, so VP carries a mono mix, not left-only.
+   **A/B test:** `./quack --left` = plain bridge, left channel on both sides, no VP, same level. If it sounds as thin
+   as `--vp`, the explanation is confirmed.
+   **A/B result (user, 2026-11-30): `--left` sounds equally thin. Confirmed:** the bass loss is the missing right
+   channel, not an EQ.
+   **The only stereo design left:** a separate helper process reads BlackHole (stereo, plain IOProc) → shared memory
+   → the VP process, which keeps an idle VP unit and plays the music through a plain AUHAL output. This works only if
+   **a plain output in a VP process is not ducked during a call.** Untested. `./quack --split` tests exactly that:
+   its music is mono, but its output unit is plain.
+   **Run 11 (user, real call):** `./quack --split` (the VP unit on the headphones, playing silence; the music through
+   a plain AUHAL output in the same process) **stays at full volume during a FaceTime call.** One trial. Runs 13 and 14
+   contradict it, so it's being re-checked; don't rely on "the exemption covers every output of a VP process" yet.
+   **Run 12 (automated, loopback devices): `--stereo`.** A helper process (`duck-test --capture-helper <id> <ch>`,
+   no VP unit) reads BlackHole with a HAL IOProc and pipes interleaved Float32 to the main process. There, a ring
+   feeds a plain AUHAL output, and an idle VP unit keeps the process a VP client. Result: **stereo kept** (left-only →
+   left only, right-only → right only), flat 20 Hz–10 kHz. The helper exits with the bridge.
+   - With the idle VP unit capturing BlackHole, the helper's reading was still −8 dB. **A VP unit capturing a device
+     lowers that device's input by 8 dB for every process reading it**, not just its own. With `--vp-in "NoMachine
+     Microphone"` (the VP capture on another device), the level is the same as plain (−29 dB rms for a −26 dBFS
+     peak tone).
+   - Open: which device the idle VP unit should capture on other machines. The real mic risks affecting FaceTime's
+     mic (untested). Also: is `--stereo` unducked in a real call (expected from run 11, but the VP unit's capture
+     device differs)?
+   **Run 13 (user, real call):** `./quack --stereo --vp-in "NoMachine Microphone"` **is ducked.** Compared with run 11
+   (not ducked), the VP unit's capture device changed (NoMachine Microphone Adapter, 44.1 kHz, instead of BlackHole,
+   96 kHz), and so did the music's input path (the helper process). Next: `./quack --stereo` with the VP capture back
+   on BlackHole. If it's unducked, the capture device decides the exemption, and the known, constant 8 dB loss can
+   be made up with gain.
+   **Run 14 (user, real call):** `./quack --stereo` (the VP capture back on BlackHole) **is also ducked.** It shares
+   everything with run 11 except the helper process reading BlackHole and the AUHAL's sample source. So run 11 may
+   have been a false positive.
+   **Run 15 (user, one call, both modes back to back):** level column during the call: `--split` peak **−15 dBFS**
+   (VP capture of BlackHole, normal music minus the known 8 dB). `--stereo` peak **−45 dBFS** (the helper's plain read
+   of BlackHole). **In `--stereo` the ducking hits the INPUT side:** during a call, the non-VP helper reading BlackHole
+   gets a signal about 30 dB lower, while the VP unit's own capture of the same device is untouched. The plain AUHAL
+   output in the VP process is not the problem (run 11 stands). Note: run 4's plain bridge read BlackHole cleanly in a
+   call, but then no VP unit was capturing BlackHole. Whether our VP capture of BlackHole (or our VP process existing)
+   is what exposes other readers to ducking is untested.
+   **Consequence:** BlackHole must be read through a VP unit's capture, which keeps only channel 0. Next idea: select
+   the channel with `kAudioOutputUnitProperty_ChannelMap` on the VP unit's capture element, and get L and R through
+   two VP captures (two units or two processes), then play both through the plain AUHAL output.
+   **Re-verification (2026-11-30, no call, everything twice, results identical both times):**
+
+   | Path | left-only tone | right-only tone | both channels |
+   |---|---|---|---|
+   | plain bridge (control) | L −29, R −200 | L −200, R −29 | −29 / −29 |
+   | VP capture (`--split`) | −37 / −37 | **−200 / −200** | −37 / −37 |
+   | VP playback (`vpplay2`) | −37 / −37 | **−37 / −37** | **−31 / −31** |
+
+   (dB rms; the tone is −26 dBFS peak = −29 rms.) VP **capture** keeps channel 0 only. VP **playback** sums L+R
+   to mono: one side alone gives −8 dB, both sides give 6 dB more. The earlier statement that playback was
+   "single-channel" was an inference from a left-only test; it is a mix. Quack's `--vp` mode is still left-only,
+   because the capture has already dropped R before the playback mix.
+   **Run 16 (automated, no call): the channel map is not supported by VoiceProcessingIO.**
+   `kAudioOutputUnitProperty_ChannelMap` returns −10879 (invalid property) from `AudioUnitGetPropertyInfo` and
+   `AudioUnitSetProperty` at every scope (global, input, output) and element (0, 1), before and after
+   `AudioUnitInitialize`. A plain AUHAL unit accepts it everywhere (reference check). Through `--split --vp-chmap`, the
+   maps 0,1 / 1,0 / 1,1 / 1 all gave the unchanged result: left only, right silent.
+   **Conclusion: with one BlackHole device, a VP capture can only ever carry BlackHole's channel 0.** Stereo through VP
+   capture would need R placed in channel 0 of a *second* device: an aggregate system output with the speaker
+   configuration set to L → device A ch 1, R → device B ch 1, and two VP captures. Untested and complex; it's unknown
+   whether two VP captures can coexist and both escape ducking.
+   **Run 17 (automated, no call): our VP unit ducks its own output.** With the VP unit on the same output device as
+   the AUHAL playback (the default, as in the user's `--split` runs), the music read −45 dB instead of −37: our
+   unit's other-audio ducking (`mEnableAdvancedDucking: false`, `.min`) lowered every other client on that device
+   by a constant 8 dB, including our own playback. With `mEnableAdvancedDucking: true` it reads −37. Advanced ducking
+   is now the default. Open: during a call, check the other person's voice. The old setting probably lowered it by
+   8 dB constantly; advanced ducking may lower it only while music plays.
+
+   **Cleanup (2026-11-30):** the `--split` layout is now what `--vp` does, and what `./quack` runs: VP unit
+   captures BlackHole and plays silence, AUHAL output plays the music, advanced ducking. The experiment flags used in
+   runs 8–17 (`--split`, `--vp-out`, `--left`, `--stereo` with its `--capture-helper` process, `--vp-in`,
+   `--vp-chmap`) were removed and never committed. The descriptions above are enough to rebuild them.
 5. **Approach B** (process taps) is untested. It could avoid the manual routing, but its playback would still need
    C's VP trick (run 4).
 6. Why FaceTime's own audio is suppressed in BlackHole (runs 3 and 5). Only matters if the routing is redesigned.
@@ -178,7 +295,8 @@ output: External Headphones, BlackHole volume set to 50% beforehand to check the
 - The raw unit initializes only if its **playback format (input scope, element 0) and capture format (output scope,
   element 1) share a sample rate**. Setting only the playback format gives −10875. 96 kHz stereo is accepted on
   both. While it runs, the output device's hardware rate becomes 48 kHz.
-- **A process running voice processing gets silence from any other input it opens.** A HAL IOProc on BlackHole read
+- **A process running voice processing gets silence from any other input it opens**, and this starts as soon as the
+  VP unit is *created* (run 10). A HAL IOProc on BlackHole read
   −180 dBFS while another process read the same tone at −26. Fix: make **BlackHole the VP unit's own capture
   device** (element 1) and pull it in the input callback (`kAudioOutputUnitProperty_SetInputCallback` +
   `AudioUnitRender` on bus 1).
