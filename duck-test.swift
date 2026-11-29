@@ -261,6 +261,7 @@ func fail(_ message: String) -> Never {
 
 // MARK: - Main
 
+setvbuf(stdout, nil, _IOLBF, 0)   // line-buffered even when piped to a file or `tee`
 var args = Array(CommandLine.arguments.dropFirst())
 let useVP = args.contains("--vp")
 let auto = args.contains("--auto")
@@ -360,11 +361,24 @@ default:
 if auto {
     // Save first, then switch: if anything after this exits (fail(), Ctrl+C, SIGTERM, SIGHUP),
     // the atexit handler switches back. A hard crash is repaired on the next --auto launch.
-    restoreDefaults.set(outDev.name, forKey: restoreKey)
+    // Restore the output the user had before, not the bridge's target (they differ with `./quack "<device>"`).
+    // If the output was already BlackHole (e.g. left over from a manual setup), fall back to the bridge target.
+    let previous = defaultOutputDeviceID().flatMap { id in devices.first { $0.id == id } }
+    let restoreTo = (previous.map { $0.id != inDev.id } ?? false) ? previous!.name : outDev.name
+    restoreDefaults.set(restoreTo, forKey: restoreKey)
     atexit { restoreSavedOutput() }
     guard setDefaultOutput(inDev.id) == noErr else { fail("could not switch the system output to \(inDev.name)") }
-    setOutputVolume(inDev.id, 1.0)   // BlackHole's volume scales everything passing through it
-    print("System output switched to \(inDev.name) (volume 100%). It switches back to \(outDev.name) when you stop.")
+    // BlackHole's volume scales everything passing through it, so it must be 100%. macOS re-applies the
+    // device's remembered volume shortly after it becomes the default output, so set it, wait, and verify.
+    var volumeOK = false
+    for _ in 0..<10 {
+        Thread.sleep(forTimeInterval: 0.2)
+        setOutputVolume(inDev.id, 1.0)
+        Thread.sleep(forTimeInterval: 0.1)
+        if let v = outputVolume(inDev.id), v >= 0.99 { volumeOK = true; break }
+    }
+    print("System output switched to \(inDev.name)\(volumeOK ? " (volume 100%)" : ""). "
+          + "It switches back to \(restoreTo) when you stop.")
 }
 
 struct BridgeError: Error, CustomStringConvertible { let description: String }
@@ -657,6 +671,26 @@ Ctrl+C to stop.
 
 time      peak dBFS  rms dBFS  buffer  underruns/overruns/drift
 """)
+
+/// With --auto, BlackHole must stay at 100%. Starting the bridge (the VP unit in particular) resets it to
+/// its remembered value, so enforce it again after start, and once more a second later.
+func enforceFullVolume() -> Bool {
+    for _ in 0..<5 {
+        setOutputVolume(inDev.id, 1.0)
+        Thread.sleep(forTimeInterval: 0.1)
+        if let v = outputVolume(inDev.id), v >= 0.99 { return true }
+    }
+    return false
+}
+if auto {
+    _ = enforceFullVolume()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+        if let v = outputVolume(inDev.id), v < 0.99 {
+            event("\(inDev.name) volume was reset to \(Int(v * 100))%; setting it back to 100%")
+            if !enforceFullVolume() { event("WARNING: could not set \(inDev.name) to 100%; turn the system volume to max") }
+        }
+    }
+}
 
 if let v = outputVolume(inDev.id), v < 0.99 {
     print("""

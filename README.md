@@ -38,7 +38,7 @@ The simpler ideas fail: a plain bridge from BlackHole to the speakers, or routin
    ```
    git clone https://github.com/bentjh01/audio_quacking.git
    cd audio_quacking
-   ./dodge
+   ./quack
    ```
    The first run compiles the bridge, which takes a few seconds. Later runs start instantly.
    Your terminal app will ask for **microphone access** once. Allow it: that's how it reads BlackHole.
@@ -48,12 +48,12 @@ The simpler ideas fail: a plain bridge from BlackHole to the speakers, or routin
 
 Options:
 ```
-./dodge                          # bridge to your current output device
-./dodge "MacBook Pro Speakers"   # bridge to a named device (case-insensitive substring match)
-./dodge --plain                  # ordinary bridge without voice processing (gets ducked; for comparison)
+./quack                          # bridge to your current output device
+./quack "MacBook Pro Speakers"   # bridge to a named device (case-insensitive substring match)
+./quack --plain                  # ordinary bridge without voice processing (gets ducked; for comparison)
 ```
 
-While it runs, `./dodge`:
+While it runs, `./quack`:
 - switches the system output to BlackHole 2ch and sets BlackHole's volume to 100%;
 - prints the music level once per second (about −20 dBFS peak is typical);
 - logs device changes as `>>` lines;
@@ -74,7 +74,7 @@ Your original output is restored on Ctrl+C, when the window is closed, or on the
 ## Repository layout
 | Path | What it is |
 |---|---|
-| `dodge` | One-command launcher. Compiles `duck-test.swift` into `.build/` when needed and runs it with `--vp --auto`. |
+| `quack` | One-command launcher. Compiles `duck-test.swift` into `.build/` when needed and runs it with `--vp --auto`. |
 | `duck-test.swift` | The bridge. Run `swift duck-test.swift --list` to see devices. Arguments: `<input> <output> [--vp] [--auto]`. |
 | `tools/audio-state.swift` | Shows the audio devices: defaults, sample rates, channels, volumes. |
 | `tools/tone.swift` | Plays a test tone into a device: `swift tools/tone.swift BlackHole 440`. |
@@ -83,12 +83,12 @@ Your original output is restored on Ctrl+C, when the window is closed, or on the
 | `CLAUDE.md` | Project brief and constraints, used when developing with Claude Code. |
 
 ## Troubleshooting
-- **No sound at all:** check the system output is BlackHole 2ch, and that `./dodge` prints levels above −180. If the
+- **No sound at all:** check the system output is BlackHole 2ch, and that `./quack` prints levels above −180. If the
   levels read −180, nothing is playing into BlackHole.
-- **Very quiet:** BlackHole's volume should be 100% (`./dodge` sets it). Check with `swift tools/audio-state.swift`.
+- **Very quiet:** BlackHole's volume should be 100% (`./quack` sets it). Check with `swift tools/audio-state.swift`.
 - **"microphone access denied":** System Settings → Privacy & Security → Microphone → enable your terminal app,
   then restart the terminal.
-- **Output stuck on BlackHole after a crash:** run `./dodge` again and stop it (it restores the saved device), or
+- **Output stuck on BlackHole after a crash:** run `./quack` again and stop it (it restores the saved device), or
   choose your device in System Settings → Sound.
 
 ## How we got here

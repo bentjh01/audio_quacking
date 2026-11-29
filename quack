@@ -1,9 +1,9 @@
 #!/bin/zsh
-# dodge: run the audio_quacking bridge (Approach C) with one command.
+# quack: run the audio_quacking bridge (Approach C) with one command.
 #
-#   ./dodge                          # play to your current output device (e.g. headphones)
-#   ./dodge "MacBook Pro Speakers"   # or name an output device (substring match)
-#   ./dodge --plain                  # plain (non-voice-processing) bridge, for comparison
+#   ./quack                          # play to your current output device (e.g. headphones)
+#   ./quack "MacBook Pro Speakers"   # or name an output device (substring match)
+#   ./quack --plain                  # plain (non-voice-processing) bridge, for comparison
 #
 # What it does: compiles duck-test.swift once (recompiles only when it changes), then runs it with
 # --vp --auto: switches the system output to BlackHole 2ch at 100%, bridges it to your device through a

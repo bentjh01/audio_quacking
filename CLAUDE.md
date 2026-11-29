@@ -19,11 +19,11 @@ music app ──► system output = BlackHole 2ch ──► our VoiceProcessingI
 FaceTime  ──────────────────────────────────────────────────────────────────► External Headphones
               (FaceTime: Video → Output → External Headphones; mic = MacBook Pro Microphone)
 ```
-Run it with **`./dodge`** (or `./dodge "MacBook Pro Speakers"`). The launcher compiles `duck-test.swift` into
+Run it with **`./quack`** (or `./quack "MacBook Pro Speakers"`). The launcher compiles `duck-test.swift` into
 `.build/` when it has changed, then runs it with `--vp --auto`. `--auto` switches the system output to BlackHole
 at 100% and restores the previous output on exit, Ctrl+C, SIGTERM or SIGHUP. The device to restore is saved by
 name in UserDefaults (suite `audio_quacking.test`), so a crash is repaired on the next `--auto` launch. Start it
-while the system output is still your real device: that's the device it bridges to. `./dodge --plain` runs the
+while the system output is still your real device: that's the device it bridges to. `./quack --plain` runs the
 non-VP bridge for comparison. The manual equivalent is `swift duck-test.swift BlackHole "External Headphones" --vp`.
 
 **Next steps, in order** (details in FINDINGS "Open items"):
@@ -37,7 +37,7 @@ Only then design the app. Approach B (process taps) is untested and could remove
 ## Files
 | File | Purpose |
 |---|---|
-| `dodge` | One-command launcher: builds `.build/duck-test` if needed and runs it with `--vp --auto`. |
+| `quack` | One-command launcher: builds `.build/duck-test` if needed and runs it with `--vp --auto`. |
 | `duck-test.swift` | Experiment bridge. Plain mode: HAL IOProc on the input → ring buffer → AVAudioEngine → output. `--vp` mode: one raw VoiceProcessingIO unit captures the input and plays it. Prints the captured level once per second, logs device events (`>>`), and rebuilds itself when macOS moves or stops it. Run with `swift`, in a separate Terminal window. |
 | `tools/audio-state.swift` | Snapshot of devices: defaults, IDs, sample rates, channels, volumes. |
 | `tools/tone.swift` | Sine tone into an output device (default −26 dBFS). Used to test the signal path without the user. |

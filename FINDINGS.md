@@ -19,7 +19,7 @@ All experiments: 2026-11-29, macOS 26.6.2 (25G83), 14" MacBook Pro M4 Pro, Black
 - If FaceTime plays to BlackHole, FaceTime's own audio is suppressed there (runs 3 and 5). Cause unknown.
 
 ## How to reproduce the working setup (Approach C)
-**Quick way:** with the system output on your real device, run `./dodge` in a separate Terminal window.
+**Quick way:** with the system output on your real device, run `./quack` in a separate Terminal window.
 It does steps 2–3 and 5 below itself, and restores the output when stopped. Then do steps 4, 6 and 7.
 
 Manual steps:
@@ -121,18 +121,42 @@ default output (BlackHole). Music playing, then a call started. Nothing touched 
 - **Conclusion: our voice-processing client is not ducked by FaceTime's. Approach C works** (one run).
 - Bass check with no call: 60 Hz and 1 kHz tones (−26 dBFS into BlackHole) drop by the same amount through VP
   capture, so **capture does not filter bass**. VP capture reads about 11 dB lower than plain mode, and quieter
-  music sounds bass-light, so that may explain the loss. Playback-side filtering was not measured yet: one attempt
-  overlapped a live call or bridge and was discarded.
+  music sounds bass-light, so that may explain the loss.
+- Playback measured in run 7 (below): the VP path is about 10–12 dB quieter overall, with only a slight extra low-end cut
+  (about 1.7 dB at 60 Hz relative to 1 kHz).
+
+### 7. `./quack` automated test (no call, no user audio)
+Bridge output pointed at NoMachine Audio Adapter (loopback), test tones into BlackHole, NoMachine metered. Starting
+output: External Headphones, BlackHole volume set to 50% beforehand to check the volume fix.
+- **Restore works for every way of stopping:** Ctrl+C, SIGTERM and SIGHUP (closing the window) all restored External
+  Headphones and exited. After `kill -9`, the output stayed on BlackHole, as expected. The next `./quack` launch printed
+  "System output restored to External Headphones" before starting, and its Ctrl+C restored again.
+- **BlackHole volume:** setting 100% right after switching the default output was undone while the bridge started (the
+  VP unit initializing re-applies the device's remembered volume). Fixed by setting it again after the bridge starts,
+  and re-checking 1 s later. Verified: 100% while running, 5 s later still 100%. After quack exits, macOS puts
+  BlackHole back to its remembered volume (50% here). Harmless, because quack sets it again on every start.
+- **Bug found and fixed:** `--auto` saved the bridge target as the device to restore. It now saves the output that was
+  active before (falling back to the bridge target if the output was already BlackHole).
+- Bass, playback side. The same tone into BlackHole, BlackHole at 50% (hence the low absolute levels):
+
+  | Mode | 60 Hz captured → played | 1 kHz captured → played |
+  |---|---|---|
+  | plain | −58 → −58 | −58 → −58 |
+  | `--vp` | −66 → −69.7 | −66 → −68.0 |
+
+  So VP capture costs about 8 dB, flat. VP playback costs another 2–3.7 dB, slightly more at 60 Hz (about 1.7 dB of
+  extra low cut). **Most of the "less bass" is probably the about 10–12 dB level drop** (quieter music sounds thinner),
+  plus a small low-frequency roll-off.
 
 ## Open items
 1. **Repeat run 6** to confirm it's reproducible.
 2. **Other person's voice level:** confirm the call audio isn't lowered by our VP unit's own ducking (set to `.min`).
 3. **Speakers:** run 6 used headphones only. On MacBook speakers, check for echo (the other person hearing the
    music) and whether FaceTime's echo cancellation still works. Use the same setup with `"MacBook Pro Speakers"`.
-4. **Bass:** with no call or bridge running, measure playback with tones. Run
-   `duck-test.swift BlackHole "NoMachine Audio Adapter"` with and without `--vp`, send 60 Hz and 1 kHz tones into
-   BlackHole, meter NoMachine, and compare. Then try fixes: make up the about 11 dB of level, and test other VP
-   properties.
+4. **Bass / level:** measured in run 7. The VP path is about 10–12 dB quieter, with about 1.7 dB of extra cut at
+   60 Hz. Next: add make-up gain in `--vp` mode (watch for clipping: music near 0 dBFS would clip after +10 dB, so use
+   a limiter, or gain only up to the measured loss). Check lower frequencies (30–40 Hz). Look for VP properties that
+   change the output EQ.
 5. **Approach B** (process taps) is untested. It could avoid the manual routing, but its playback would still need
    C's VP trick (run 4).
 6. Why FaceTime's own audio is suppressed in BlackHole (runs 3 and 5). Only matters if the routing is redesigned.
@@ -164,7 +188,9 @@ default output (BlackHole). Music playing, then a call started. Nothing touched 
 
 **General**
 - With BlackHole as the system output, the volume slider and keys scale BlackHole's own volume. At 18%, music read
-  about −70 dBFS. Keep it at 100%.
+  about −70 dBFS, and at 50% a tone lost about 32 dB. Keep it at 100%. Setting it right after switching the default
+  output doesn't stick: the VP unit starting re-applies the remembered volume, so set it again after the bridge starts.
+- stdout is block-buffered when piped to a file, so duck-test calls `setvbuf(stdout, nil, _IOLBF, 0)` for live logs.
 - Device IDs change after replugging and reboots (the headphones went 175 → 174). Match devices by name.
 - Never let the output land on the input device (BlackHole → bridge → BlackHole feeds back). duck-test refuses to run
   if it does.
