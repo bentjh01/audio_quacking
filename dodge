@@ -1,0 +1,25 @@
+#!/bin/zsh
+# dodge: run the Duck Dodger bridge (Approach C) with one command.
+#
+#   ./dodge                          # play to your current output device (e.g. headphones)
+#   ./dodge "MacBook Pro Speakers"   # or name an output device (substring match)
+#   ./dodge --plain                  # plain (non-voice-processing) bridge, for comparison
+#
+# What it does: compiles duck-test.swift once (recompiles only when it changes), then runs it with
+# --vp --auto: switches the system output to BlackHole 2ch at 100%, bridges it to your device through a
+# voice-processing unit, and switches the output back on Ctrl+C or when the window is closed.
+# One-time setup: brew install blackhole-2ch; in FaceTime set Video → Output to your real device.
+set -e
+cd "${0:A:h}"
+
+bin=.build/duck-test
+if [[ ! -x $bin || duck-test.swift -nt $bin ]]; then
+  echo "Building duck-test (only needed after changes)…"
+  mkdir -p .build
+  swiftc -O duck-test.swift -o $bin 2> .build/build.log || { cat .build/build.log; exit 1; }
+fi
+
+mode=(--vp)
+if [[ $1 == --plain ]]; then mode=(); shift; fi
+
+exec $bin BlackHole "$@" $mode --auto
