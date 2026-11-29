@@ -1,0 +1,99 @@
+# audio_quacking
+
+Keep your music at full volume during FaceTime calls on macOS.
+
+During a FaceTime call, macOS turns down every other app ("audio ducking"). There's no setting to turn this off.
+audio_quacking routes your music through an audio path that FaceTime's ducking doesn't touch.
+
+> **Status: experimental.** It works on one machine (MacBook Pro M4 Pro, macOS 26.6.2) and has been tested in one
+> call, with headphones. Known side effect: the music has noticeably less bass. There is no app yet, just a
+> command-line bridge.
+
+## How it works
+FaceTime uses Apple's voice-processing audio unit, and that unit ducks other apps playing to the same output device.
+Our tests found that **another app using voice processing itself is not ducked**. audio_quacking takes advantage of that:
+
+```
+music app ──► system output = BlackHole 2ch ──► audio_quacking (its own voice-processing unit) ──► headphones
+FaceTime  ────────────────────────────────────────────────────────────────────────────────────────► headphones
+```
+
+1. Your apps play into [BlackHole](https://github.com/ExistentialAudio/BlackHole), a free virtual audio device.
+2. audio_quacking reads BlackHole through its own voice-processing unit, with the processing bypassed, and plays it
+   to your headphones.
+3. FaceTime plays straight to your headphones. Its ducking hits ordinary apps on that device, but not audio_quacking.
+
+The simpler ideas fail: a plain bridge from BlackHole to the speakers, or routing FaceTime through BlackHole.
+[FINDINGS.md](FINDINGS.md) explains why, with measurements.
+
+## Requirements
+- macOS 14 or later (tested on macOS 26.6.2, Apple silicon)
+- Xcode or the Xcode Command Line Tools (`xcode-select --install`), for `swift` and `swiftc`
+- BlackHole 2ch: `brew install blackhole-2ch`
+
+## Usage
+1. **One-time setup in FaceTime:** in the menu bar, choose **Video → Output** and pick your headphones (or
+   whatever you listen on). FaceTime remembers it.
+2. With your system output still on your headphones, open Terminal and run:
+   ```
+   git clone https://github.com/bentjh01/audio_quacking.git
+   cd audio_quacking
+   ./dodge
+   ```
+   The first run compiles the bridge, which takes a few seconds. Later runs start instantly.
+   Your terminal app will ask for **microphone access** once. Allow it: that's how it reads BlackHole.
+   (It never uses your real microphone.)
+3. Play music and start your call. The music should stay at full volume.
+4. Press **Ctrl+C** when you're done. Your system output switches back automatically.
+
+Options:
+```
+./dodge                          # bridge to your current output device
+./dodge "MacBook Pro Speakers"   # bridge to a named device (case-insensitive substring match)
+./dodge --plain                  # ordinary bridge without voice processing (gets ducked; for comparison)
+```
+
+While it runs, `./dodge`:
+- switches the system output to BlackHole 2ch and sets BlackHole's volume to 100%;
+- prints the music level once per second (about −20 dBFS peak is typical);
+- logs device changes as `>>` lines;
+- rebuilds itself if macOS reconfigures the audio devices.
+
+Your original output is restored on Ctrl+C, when the window is closed, or on the next launch after a crash.
+
+## Known limitations
+- **Less bass.** The music sounds thinner through the voice-processing path. It is also about 11 dB quieter in
+  the bridge, which may be most of the cause. Being investigated.
+- **Tested once, on headphones only.** On speakers, FaceTime's echo cancellation and the other person hearing your
+  music haven't been checked.
+- **FaceTime's output has to be set by hand** (step 1).
+- **Volume keys:** while audio_quacking runs, the system volume controls BlackHole, not your headphones. Set your
+  listening volume on the headphones before starting.
+- Discord and Zoom haven't been tested.
+
+## Repository layout
+| Path | What it is |
+|---|---|
+| `dodge` | One-command launcher. Compiles `duck-test.swift` into `.build/` when needed and runs it with `--vp --auto`. |
+| `duck-test.swift` | The bridge. Run `swift duck-test.swift --list` to see devices. Arguments: `<input> <output> [--vp] [--auto]`. |
+| `tools/audio-state.swift` | Shows the audio devices: defaults, sample rates, channels, volumes. |
+| `tools/tone.swift` | Plays a test tone into a device: `swift tools/tone.swift BlackHole 440`. |
+| `tools/meter.swift` | Read-only level meter on an input device: `swift tools/meter.swift BlackHole 10`. |
+| `FINDINGS.md` | Experiment log: what was tried, measurements, how to reproduce, and Core Audio lessons. |
+| `CLAUDE.md` | Project brief and constraints, used when developing with Claude Code. |
+
+## Troubleshooting
+- **No sound at all:** check the system output is BlackHole 2ch, and that `./dodge` prints levels above −180. If the
+  levels read −180, nothing is playing into BlackHole.
+- **Very quiet:** BlackHole's volume should be 100% (`./dodge` sets it). Check with `swift tools/audio-state.swift`.
+- **"microphone access denied":** System Settings → Privacy & Security → Microphone → enable your terminal app,
+  then restart the terminal.
+- **Output stuck on BlackHole after a crash:** run `./dodge` again and stop it (it restores the saved device), or
+  choose your device in System Settings → Sound.
+
+## How we got here
+[FINDINGS.md](FINDINGS.md) has the full story: six experiments, from "a simple virtual-device bridge" (the music was
+muted inside BlackHole during calls) to the voice-processing bridge that works. It also lists the Core Audio
+behaviors worth knowing if you build something similar. For example, AVAudioEngine's I/O units silently move to
+the default devices when another app starts voice processing, and a process running voice processing gets silence
+from any other input it opens.

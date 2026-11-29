@@ -1,5 +1,5 @@
 #!/bin/zsh
-# dodge: run the Duck Dodger bridge (Approach C) with one command.
+# dodge: run the audio_quacking bridge (Approach C) with one command.
 #
 #   ./dodge                          # play to your current output device (e.g. headphones)
 #   ./dodge "MacBook Pro Speakers"   # or name an output device (substring match)

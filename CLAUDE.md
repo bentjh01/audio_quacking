@@ -1,4 +1,4 @@
-# Duck Dodger: avoid FaceTime audio ducking on macOS
+# audio_quacking: avoid FaceTime audio ducking on macOS
 
 ## Goal
 During a FaceTime call, macOS lowers the volume of every other app ("audio ducking"). It's usually reported as
@@ -22,7 +22,7 @@ FaceTime  ───────────────────────�
 Run it with **`./dodge`** (or `./dodge "MacBook Pro Speakers"`). The launcher compiles `duck-test.swift` into
 `.build/` when it has changed, then runs it with `--vp --auto`. `--auto` switches the system output to BlackHole
 at 100% and restores the previous output on exit, Ctrl+C, SIGTERM or SIGHUP. The device to restore is saved by
-name in UserDefaults (suite `duck-dodger.test`), so a crash is repaired on the next `--auto` launch. Start it
+name in UserDefaults (suite `audio_quacking.test`), so a crash is repaired on the next `--auto` launch. Start it
 while the system output is still your real device: that's the device it bridges to. `./dodge --plain` runs the
 non-VP bridge for comparison. The manual equivalent is `swift duck-test.swift BlackHole "External Headphones" --vp`.
 

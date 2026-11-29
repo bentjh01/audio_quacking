@@ -1,5 +1,5 @@
 #!/usr/bin/env swift
-// duck-test.swift: experiment bridge for Duck Dodger (see CLAUDE.md and FINDINGS.md).
+// duck-test.swift: experiment bridge for audio_quacking (see CLAUDE.md and FINDINGS.md).
 //
 // Bridges a virtual input (BlackHole 2ch) to a real output device and prints the level of the
 // captured input once per second, plus ">>" lines for device events. Two modes:
@@ -284,8 +284,13 @@ func setOutputVolume(_ id: AudioDeviceID, _ volume: Float32) {
 
 /// The output to restore is saved by NAME (device IDs change across reboots), so a crash or a
 /// closed terminal is repaired on the next launch.
-let restoreDefaults = UserDefaults(suiteName: "duck-dodger.test")!
+let restoreDefaults = UserDefaults(suiteName: "audio_quacking.test")!
 let restoreKey = "outputToRestore"
+// One-time migration from the project's old name, so a leftover saved device is still restored.
+if let legacy = UserDefaults(suiteName: "duck-dodger.test"), let name = legacy.string(forKey: restoreKey) {
+    if restoreDefaults.string(forKey: restoreKey) == nil { restoreDefaults.set(name, forKey: restoreKey) }
+    legacy.removeObject(forKey: restoreKey)
+}
 
 func restoreSavedOutput() {
     guard let name = restoreDefaults.string(forKey: restoreKey) else { return }
