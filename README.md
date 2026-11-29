@@ -32,22 +32,38 @@ The simpler ideas fail: a plain bridge from BlackHole to the speakers, or routin
 - Xcode or the Xcode Command Line Tools (`xcode-select --install`), for `swift` and `swiftc`
 - BlackHole 2ch: `brew install blackhole-2ch`
 
-## Usage
-1. **One-time setup in FaceTime:** in the menu bar, choose **Video → Output** and pick your headphones (or
-   whatever you listen on). FaceTime remembers it.
-2. With your system output still on your headphones, open Terminal and run:
+## Getting started
+### One-time setup
+1. Install BlackHole: `brew install blackhole-2ch`
+2. Make sure you have Xcode or the Command Line Tools: `xcode-select --install`
+3. In FaceTime's menu bar, choose **Video → Output** and pick your headphones (or whatever you listen on).
+   FaceTime remembers it.
+4. Get the code:
    ```
    git clone https://github.com/bentjh01/audio_quacking.git
    cd audio_quacking
+   ```
+
+### Each time
+1. Set your system output to your headphones. That's the device `./quack` bridges the music to.
+2. In a Terminal window, from the `audio_quacking` folder, run:
+   ```
    ./quack
    ```
    The first run compiles the bridge, which takes a few seconds. Later runs start instantly.
    Your terminal app will ask for **microphone access** once. Allow it: that's how it reads BlackHole.
    (It never uses your real microphone.)
-3. Play music and start your call. The music should stay at full volume.
-4. Press **Ctrl+C** when you're done. Your system output switches back automatically.
+3. Play music, then start your call. The music should stay at full volume.
+4. Press **Ctrl+C** when you're done. Your system output switches back to your headphones automatically.
 
-Options:
+### Good to know
+- **Don't use the volume keys** while it runs: they turn down BlackHole, not your headphones. Set the volume in
+  your music app or on the headphones instead.
+- You'll hear only the **left channel** of your music, so it sounds thinner (see [Known limitations](#known-limitations)).
+- `./quack --plain` runs the bridge without voice processing, for comparison. That one gets ducked in calls.
+- Problems? See [Troubleshooting](#troubleshooting).
+
+### Options
 ```
 ./quack                          # bridge to your current output device
 ./quack "MacBook Pro Speakers"   # bridge to a named device (case-insensitive substring match)
