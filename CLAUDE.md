@@ -27,6 +27,11 @@ name in UserDefaults (suite `audio_quacking.test`), so a crash is repaired on th
 while the system output is still your real device: that's the device it bridges to. `./quack --plain` runs the
 non-VP bridge for comparison. The manual equivalent is `swift duck-test.swift BlackHole "External Headphones" --vp`.
 
+**Variant C′ (run 18, the user's daily setup):** FaceTime **Video → Output → BlackHole**, `./quack` running, system
+output back on the headphones. The music goes straight to the headphones (full stereo, not ducked), and the call
+audio comes through the VP bridge (mono is fine for calls). Catch: the **built-in MacBook mic** sounds quieter to the
+other person in this routing (FaceTime's built-in-mic tuning). External mics (iPhone, wired) are fine.
+
 **Next steps, in order** (details in FINDINGS "Open items"):
 1. Confirm the other person's voice isn't lowered (advanced ducking is new, run 17).
 2. Test on the speakers (echo).

@@ -1,6 +1,6 @@
 # Findings
 
-All experiments: 2026-11-29 and 2026-11-30, macOS 26.6.2 (25G83), 14" MacBook Pro M4 Pro, BlackHole 2ch, wired
+All experiments: 2026-11-29 to 2026-12-01, macOS 26.6.2 (25G83), 14" MacBook Pro M4 Pro, BlackHole 2ch, wired
 "External Headphones" (3.5 mm). Calls were real FaceTime calls with another person.
 
 ## Summary
@@ -10,6 +10,7 @@ All experiments: 2026-11-29 and 2026-11-30, macOS 26.6.2 (25G83), 14" MacBook Pr
 | A′: only FaceTime → BlackHole → bridge, music → headphones directly | ❌ music fine, but FaceTime's own audio inaudible in BlackHole | run 5 |
 | A-variant: FaceTime → headphones, music → BlackHole → plain bridge | ❌ BlackHole fine, but the bridge's playback is ducked | run 4 |
 | **C: FaceTime → headphones, music → BlackHole → our voice-processing unit's capture → plain output in the same process → headphones** | ✅ **music at normal volume during the call.** Limitation: only the music's LEFT channel is heard (that's the "thin bass") | runs 6, 10, 11, 15–17 |
+| **C′: FaceTime → BlackHole → our VP bridge (`./quack`) → headphones, music → headphones directly** | ✅ **music in full stereo, call audible.** Mono capture doesn't matter for call audio. **But the built-in MacBook mic sounds quieter to the other person;** external mics (iPhone, wired) are fine | run 18 |
 | B: process taps | not tested | n/a |
 
 **Working model of FaceTime's ducking on this machine:**
@@ -276,7 +277,50 @@ output: External Headphones, BlackHole volume set to 50% beforehand to check the
    `--vp-chmap`) were removed and never committed. The descriptions above are enough to rebuild them.
 5. **Approach B** (process taps) is untested. It could avoid the manual routing, but its playback would still need
    C's VP trick (run 4).
-6. Why FaceTime's own audio is suppressed in BlackHole (runs 3 and 5). Only matters if the routing is redesigned.
+6. ~~Why FaceTime's own audio is suppressed in BlackHole (runs 3 and 5)~~ Probably explained: those readings came from
+   a plain (non-VP) read of BlackHole, which run 15 showed gets ducked during a call. Read through the VP capture, the
+   call audio comes through (run 18).
+
+## Run 18 (user, 2026-11-30 to 12-01, several calls): reversed routing through the VP bridge (C′)
+**Setup:** `./quack` running (its VP capture reads BlackHole). FaceTime **Video → Output → BlackHole 2ch**. The system
+output set back to External Headphones, so the music plays to the headphones directly. Call audio path: FaceTime →
+BlackHole → VP capture → AUHAL → headphones.
+**Result:**
+- The music stays at full level, in stereo and with full bass: FaceTime's ducking only hits clients on FaceTime's
+  output device (BlackHole), and the music isn't on it. Call audio is mono anyway, so the left-only VP capture
+  costs nothing. The user finds call voices already EQ'd for treble.
+- **Problem: with the built-in MacBook Pro Microphone, the other person hears the user's voice reduced.**
+  - Not our VP unit: still reduced with `./quack` stopped.
+  - Not clock drift: an iPhone mic (Continuity, own clock) is not reduced.
+  - **Not reduced with external mics** (iPhone, and a wired external mic).
+**Conclusion (revised after the speaker control):** the reduction needs the built-in mic + BlackHole together.
+Remaining hypotheses:
+1. The built-in 3-mic array's tuning is calibrated for the built-in outputs (speakers, headphone jack). With an
+   unknown output it falls back to a generic or conservative mode (e.g. no beamforming, stronger suppression).
+   External mics get generic processing anyway, so they don't change.
+2. Clock domain or sample rate: the built-in mic and the built-in outputs share one clock. BlackHole has its own
+   clock and runs at 96 kHz (the speakers at 48 kHz). The built-in path may assume a synchronous pair.
+Neither is changeable from inside FaceTime; hypothesis 2 might be testable by changing BlackHole's rate.
+**Clock check (2026-12-01, automated, BlackHole set to 48 kHz by the user):** all built-in devices (MacBook Pro
+Microphone, Speakers, External Headphones, External Microphone = the wired mic in the jack) share clock domain
+1835100526. BlackHole reports domain 0 (its own clock). Measured true rates over 20 s (sample time vs host time,
+no-op IOProcs): built-ins 47999.88–47999.89 Hz (−2.4 ppm), BlackHole 48000.03 Hz (+0.7 ppm). So the rates match
+nominally but the clocks differ by about 3 ppm (about 9 samples a minute). The wired External Microphone is on the
+built-in clock, so it has the same mismatch with BlackHole, yet it wasn't reduced. **So clock drift alone doesn't
+explain the reduction.** The 48 kHz rate test is still open. To lock the clocks completely, FaceTime could play to an
+aggregate device (Audio MIDI Setup) with the built-in device as clock source and drift correction on BlackHole.
+**48 kHz result (user, real call):** with BlackHole at 48 kHz (matching the built-in devices), FaceTime → BlackHole,
+the built-in mic and `./quack` running, **the voice is still reduced.** The sample rate isn't the cause, and the
+clock check above already argues against drift. **Conclusion: hypothesis 1, the built-in mic array's tuning with an
+unrecognised output.** Not changeable from outside FaceTime, as far as we know. Untested: Mic Mode → Wide Spectrum,
+and an aggregate device (built-in clock) as FaceTime's output, though that's unlikely to help given the wired-mic
+result. **Recommendation for C′: use an external mic.**
+**Control (user, corrected report):** FaceTime output → **MacBook Pro Speakers**, built-in mic, `./quack` off:
+**voice NOT reduced.** So it isn't generic speakerphone suppression. The reduction needs **both** the built-in mic
+**and** BlackHole as FaceTime's output.
+**Untested:** Control Center → Mic Mode (Wide Spectrum / Standard) with the built-in mic, and whether the built-in
+mic's hardware input volume differs between the two FaceTime outputs (`tools/audio-state.swift` during a call).
+**Practical options:** use an external mic with C′, or keep FaceTime on the headphones with C (left channel only).
 
 ## Implementation lessons (carry into the real app)
 **AVAudioEngine**
