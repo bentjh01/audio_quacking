@@ -23,8 +23,9 @@ All experiments: 2026-11-29 to 2026-12-01, macOS 26.6.2 (25G83), 14" MacBook Pro
 - If FaceTime plays to BlackHole, FaceTime's own audio is suppressed there (runs 3 and 5). Cause unknown.
 
 ## How to reproduce the working setup (Approach C)
-**Quick way:** with the system output on your real device, run `./quack` in a separate Terminal window.
+**Quick way:** with the system output on your real device, run `./quack --switch` in a separate Terminal window.
 It does steps 2–3 and 5 below itself, and restores the output when stopped. Then do steps 4, 6 and 7.
+(Plain `./quack` is now the full-stereo variant C′ and leaves the system output alone; see run 18.)
 
 Manual steps:
 1. `brew install blackhole-2ch`. Allow the terminal app microphone access when macOS asks (needed to read BlackHole).
@@ -321,6 +322,13 @@ result. **Recommendation for C′: use an external mic.**
 **Untested:** Control Center → Mic Mode (Wide Spectrum / Standard) with the built-in mic, and whether the built-in
 mic's hardware input volume differs between the two FaceTime outputs (`tools/audio-state.swift` during a call).
 **Practical options:** use an external mic with C′, or keep FaceTime on the headphones with C (left channel only).
+
+**Launcher change for C′ (2026-12-01, commit 6536334):** C′ needs the system output on the real device, but
+`--auto` switched it to BlackHole, and the user had to switch it back by hand. New duck-test flag `--no-switch`
+(with `--auto`): BlackHole is still set to 100% (it now carries the call audio) and a crash-saved output is still
+restored at launch, but the system output isn't switched. `./quack` now runs `--vp --auto --no-switch`, and
+`./quack --switch` gives the old behaviour for setup C. **Verified by the user:** with `./quack`, the system output
+stayed on the headphones.
 
 ## Implementation lessons (carry into the real app)
 **AVAudioEngine**
