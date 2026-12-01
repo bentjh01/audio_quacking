@@ -1,14 +1,18 @@
 #!/bin/zsh
 # quack: run the audio_quacking bridge (Approach C) with one command.
 #
-#   ./quack                          # play to your current output device (e.g. headphones)
-#   ./quack "MacBook Pro Speakers"   # or name an output device (substring match)
+#   ./quack                          # full-stereo setup: bridge BlackHole to your current output device,
+#                                    #   leaving the system output alone (FaceTime → Output = BlackHole)
+#   ./quack --switch                 # basic setup: also switch the system output to BlackHole, and back on exit
+#   ./quack "MacBook Pro Speakers"   # name the output device (substring match)
 #   ./quack --plain                  # plain (non-voice-processing) bridge, for comparison
 #
 # What it does: compiles duck-test.swift once (recompiles only when it changes), then runs it with
-# --vp --auto: switches the system output to BlackHole 2ch at 100%, bridges it to your device through a
-# voice-processing unit, and switches the output back on Ctrl+C or when the window is closed.
-# One-time setup: brew install blackhole-2ch; in FaceTime set Video → Output to your real device.
+# --vp --auto --no-switch: sets BlackHole 2ch to 100% and bridges it to your device through a voice-processing
+# unit. With --switch it runs --vp --auto: it also switches the system output to BlackHole and switches it back
+# on Ctrl+C or when the window is closed.
+# One-time setup: brew install blackhole-2ch; in FaceTime set Video → Output to BlackHole 2ch (full-stereo
+# setup, with an external mic) or to your real device (basic setup).
 set -e
 cd "${0:A:h}"
 
@@ -20,6 +24,14 @@ if [[ ! -x $bin || duck-test.swift -nt $bin ]]; then
 fi
 
 mode=(--vp)
-if [[ $1 == --plain ]]; then mode=(); shift; fi
+switch=(--no-switch)
+rest=()
+for a in "$@"; do
+  case $a in
+    --plain)  mode=() ;;
+    --switch) switch=() ;;
+    *)        rest+=("$a") ;;
+  esac
+done
 
-exec $bin BlackHole "$@" $mode --auto
+exec $bin BlackHole "${rest[@]}" $mode --auto $switch

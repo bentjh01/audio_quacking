@@ -267,7 +267,10 @@ setvbuf(stdout, nil, _IOLBF, 0)   // line-buffered even when piped to a file or 
 var args = Array(CommandLine.arguments.dropFirst())
 let useVP = args.contains("--vp")
 let auto = args.contains("--auto")
-args.removeAll { $0 == "--vp" || $0 == "--auto" }
+/// --no-switch (with --auto): leave the system output where it is. For the full-stereo setup (FINDINGS run 18):
+/// FaceTime plays to BlackHole, the music plays straight to the real device. BlackHole is still kept at 100%.
+let noSwitch = args.contains("--no-switch")
+args.removeAll { $0 == "--vp" || $0 == "--auto" || $0 == "--no-switch" }
 
 // MARK: --auto: switch the system output to the input device (BlackHole) and always switch it back
 
@@ -360,7 +363,10 @@ default:
     fail("microphone access denied. Allow your terminal app in System Settings → Privacy & Security → Microphone, then restart the terminal.")
 }
 
-if auto {
+if auto && noSwitch {
+    setOutputVolume(inDev.id, 1.0)
+    print("System output left on \(defaultOutputDeviceID().map(deviceName) ?? "?") (not switched to \(inDev.name)).")
+} else if auto {
     // Save first, then switch: if anything after this exits (fail(), Ctrl+C, SIGTERM, SIGHUP),
     // the atexit handler switches back. A hard crash is repaired on the next --auto launch.
     // Restore the output the user had before, not the bridge's target (they differ with `./quack "<device>"`).
@@ -760,8 +766,13 @@ Duck test running
   output: \(outDev.name)  (\(Int(bridge.outRate)) Hz, \(bridge.outChannels) ch), actually on \(bridge.outDeviceDescription)
   mode  : \(useVP ? "VOICE PROCESSING (Approach C): VoiceProcessingIO captures \(inDev.name) (left channel only), bypassed, AGC off, ducking advanced/min; a plain AUHAL unit plays it" : "plain playback")
 
+\(noSwitch ? """
+Full-stereo setup: in FaceTime set Video → Output → \(inDev.name) and Video → Microphone → an external mic
+(once; FaceTime remembers it). Your music plays straight to \(outDev.name); the call comes through this bridge.
+""" : """
 \(auto ? "Play music, then start a FaceTime call." : "Set the system output to \"\(inDev.name)\", play music, then start a FaceTime call.")
 In FaceTime, set Video → Output → \(outDev.name) (once; FaceTime remembers it).
+""")
 The level below is measured INSIDE \(inDev.name), before our bridge plays it.
 Ctrl+C to stop.
 
@@ -915,7 +926,9 @@ timer.setEventHandler {
     silentSeconds = l.peak <= -180 ? silentSeconds + 1 : 0
     if silentSeconds >= 5 && !warnedSilent {
         warnedSilent = true
-        print("  (input is exactly silent: is the system output set to \(inDev.name), and is something playing?)")
+        print(noSwitch
+              ? "  (input is exactly silent: normal until a call starts with FaceTime's output set to \(inDev.name))"
+              : "  (input is exactly silent: is the system output set to \(inDev.name), and is something playing?)")
     }
 }
 timer.resume()

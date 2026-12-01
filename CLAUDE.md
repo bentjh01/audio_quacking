@@ -20,15 +20,16 @@ music app ──► system output = BlackHole 2ch ──► our VP unit's captur
 FaceTime  ──────────────────────────────────────────────────────────────────────────────────────────► External Headphones
               (FaceTime: Video → Output → External Headphones; mic = MacBook Pro Microphone)
 ```
-Run it with **`./quack`** (or `./quack "MacBook Pro Speakers"`). The launcher compiles `duck-test.swift` into
-`.build/` when it has changed, then runs it with `--vp --auto`. `--auto` switches the system output to BlackHole
-at 100% and restores the previous output on exit, Ctrl+C, SIGTERM or SIGHUP. The device to restore is saved by
+Run it with **`./quack --switch`** for this setup (or add `"MacBook Pro Speakers"`). The launcher compiles
+`duck-test.swift` into `.build/` when it has changed, then runs it with `--vp --auto` (plain `./quack` adds
+`--no-switch`, for variant C′ below). `--auto` switches the system output to BlackHole at 100% and restores the
+previous output on exit, Ctrl+C, SIGTERM or SIGHUP; with `--no-switch` it only sets BlackHole to 100%. The device to restore is saved by
 name in UserDefaults (suite `audio_quacking.test`), so a crash is repaired on the next `--auto` launch. Start it
 while the system output is still your real device: that's the device it bridges to. `./quack --plain` runs the
 non-VP bridge for comparison. The manual equivalent is `swift duck-test.swift BlackHole "External Headphones" --vp`.
 
-**Variant C′ (run 18, the user's daily setup):** FaceTime **Video → Output → BlackHole**, `./quack` running, system
-output back on the headphones. The music goes straight to the headphones (full stereo, not ducked), and the call
+**Variant C′ (run 18, the user's daily setup, `./quack`'s default):** FaceTime **Video → Output → BlackHole**,
+`./quack` running, system output left on the headphones. The music goes straight to the headphones (full stereo, not ducked), and the call
 audio comes through the VP bridge (mono is fine for calls). Catch: the **built-in MacBook mic** sounds quieter to the
 other person in this routing (FaceTime's built-in-mic tuning). External mics (iPhone, wired) are fine.
 
@@ -42,7 +43,7 @@ Only then design the app. Approach B (process taps) is untested and could remove
 ## Files
 | File | Purpose |
 |---|---|
-| `quack` | One-command launcher: builds `.build/duck-test` if needed and runs it with `--vp --auto`. |
+| `quack` | One-command launcher: builds `.build/duck-test` if needed and runs it with `--vp --auto --no-switch` (C′); `--switch` drops `--no-switch` (basic setup C), `--plain` drops `--vp`. |
 | `duck-test.swift` | Experiment bridge. Plain mode: HAL IOProc on the input → ring buffer → AVAudioEngine → output. `--vp` mode: a raw VoiceProcessingIO unit captures the input (left channel only) and plays silence; a plain AUHAL unit in the same process plays the music. Prints the captured level once per second, logs device events (`>>`), and rebuilds itself when macOS moves or stops it. Run with `swift`, in a separate Terminal window. |
 | `tools/audio-state.swift` | Snapshot of devices: defaults, IDs, sample rates, channels, volumes. |
 | `tools/tone.swift` | Sine tone into an output device (default −26 dBFS). Used to test the signal path without the user. |

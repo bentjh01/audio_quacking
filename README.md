@@ -50,8 +50,9 @@ audio_quacking.
 1. Set your system output to your headphones. That's the device `./quack` bridges the music to.
 2. In a Terminal window, from the `audio_quacking` folder, run:
    ```
-   ./quack
+   ./quack --switch
    ```
+   `--switch` makes it move the system output to BlackHole while it runs, so your music goes through it.
    The first run compiles the bridge, which takes a few seconds. Later runs start instantly.
    Your terminal app will ask for **microphone access** once. Allow it: that's how it reads BlackHole.
    (It never uses your real microphone.)
@@ -76,11 +77,9 @@ isn't touched. Call audio is mono anyway, so audio_quacking's left-channel limit
 2. **Video → Microphone →** your external mic (not "MacBook Pro Microphone", see below).
 
 **Each time:**
-1. Set your system output to your headphones and run `./quack`.
-2. `./quack` switches the system output to BlackHole. **Switch it back to your headphones** (Control Center →
-   Sound, or System Settings → Sound).
-3. Play music and start your call. The music plays in full stereo, and you hear the call through audio_quacking.
-4. Press **Ctrl+C** when you're done.
+1. Set your system output to your headphones and run `./quack`. It leaves your system output where it is.
+2. Play music and start your call. The music plays in full stereo, and you hear the call through audio_quacking.
+3. Press **Ctrl+C** when you're done.
 
 In this setup the volume keys control your headphones again, so you can use them.
 
@@ -100,18 +99,20 @@ for the built-in mic array behaves differently when its output is a device it do
 
 ### Options
 ```
-./quack                          # bridge to your current output device
+./quack                          # bridge BlackHole to your current output device (full-stereo setup)
+./quack --switch                 # also switch the system output to BlackHole while it runs (basic setup)
 ./quack "MacBook Pro Speakers"   # bridge to a named device (case-insensitive substring match)
 ./quack --plain                  # ordinary bridge without voice processing (gets ducked; for comparison)
 ```
 
 While it runs, `./quack`:
-- switches the system output to BlackHole 2ch and sets BlackHole's volume to 100%;
+- sets BlackHole's volume to 100% (and with `--switch`, switches the system output to BlackHole 2ch);
 - prints the music level once per second (about −20 dBFS peak is typical);
 - logs device changes as `>>` lines;
 - rebuilds itself if macOS reconfigures the audio devices.
 
-Your original output is restored on Ctrl+C, when the window is closed, or on the next launch after a crash.
+With `--switch`, your original output is restored on Ctrl+C, when the window is closed, or on the next launch after
+a crash.
 
 ## Known limitations
 - **Left channel only (thinner sound).** Apple's voice-processing unit captures only the first channel of BlackHole,
@@ -132,8 +133,8 @@ Your original output is restored on Ctrl+C, when the window is closed, or on the
 ## Repository layout
 | Path | What it is |
 |---|---|
-| `quack` | One-command launcher. Compiles `duck-test.swift` into `.build/` when needed and runs it with `--vp --auto`. |
-| `duck-test.swift` | The bridge. Run `swift duck-test.swift --list` to see devices. Arguments: `<input> <output> [--vp] [--auto]`. |
+| `quack` | One-command launcher. Compiles `duck-test.swift` into `.build/` when needed and runs it with `--vp --auto --no-switch` (`--switch` drops `--no-switch`). |
+| `duck-test.swift` | The bridge. Run `swift duck-test.swift --list` to see devices. Arguments: `<input> <output> [--vp] [--auto] [--no-switch]`. |
 | `tools/audio-state.swift` | Shows the audio devices: defaults, sample rates, channels, volumes. |
 | `tools/tone.swift` | Plays a test tone into a device: `swift tools/tone.swift BlackHole 440`. |
 | `tools/meter.swift` | Read-only level meter on an input device: `swift tools/meter.swift BlackHole 10`. |
@@ -141,8 +142,9 @@ Your original output is restored on Ctrl+C, when the window is closed, or on the
 | `CLAUDE.md` | Project brief and constraints, used when developing with Claude Code. |
 
 ## Troubleshooting
-- **No sound at all:** check the system output is BlackHole 2ch, and that `./quack` prints levels above −180. If the
-  levels read −180, nothing is playing into BlackHole.
+- **No sound at all:** check that `./quack` prints levels above −180. If they read −180, nothing is playing into
+  BlackHole: in the basic setup, check the system output is BlackHole 2ch (`./quack --switch` does this); in the
+  full-stereo setup, check FaceTime's Video → Output is BlackHole 2ch and the call has started.
 - **Very quiet:** BlackHole's volume should be 100% (`./quack` sets it). Check with `swift tools/audio-state.swift`.
 - **"microphone access denied":** System Settings → Privacy & Security → Microphone → enable your terminal app,
   then restart the terminal.
